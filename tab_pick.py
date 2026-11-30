@@ -23,7 +23,11 @@ from stage_calc import get_stage_index
 from zones import get_stage_remaining_capacity
 
 # 手機點選分區的地圖元件（zone_tap/index.html）：點選在手機上直接處理，只有按送出才回傳
-_zone_tap = components.declare_component("zone_tap", path=str(Path(__file__).parent / "zone_tap"))
+_TAP_DIR = Path(__file__).parent / "zone_tap"
+try:
+    _zone_tap = components.declare_component("zone_tap", path=str(_TAP_DIR)) if (_TAP_DIR / "index.html").exists() else None
+except Exception:
+    _zone_tap = None   # 找不到 zone_tap/index.html 時，改用清單選分區，頁面不會整個出錯
 
 PREF_FIELD = "全域_今日分區"
 
@@ -111,7 +115,17 @@ def render(df_results, global_stage_choice):
                               "part": "W" if z["x_center"] < x_split else "E"})
             order.append(c)
     done = st.session_state.get("pick_done_nonce")
-    ans = _zone_tap(zones=zone_data, order=order, disabled=bool(done), key="zone_tap", default=None)
+    if _zone_tap is not None:
+        ans = _zone_tap(zones=zone_data, order=order, disabled=bool(done), key="zone_tap", default=None)
+    else:
+        st.warning("找不到地圖元件（zone_tap/index.html），先用清單選分區。")
+        picked = st.multiselect("選擇今日出土分區", order, key="pick_zones_fallback")
+        ans = None
+        b1, b2 = st.columns(2)
+        if b1.button("✅ 送出", type="primary", use_container_width=True, disabled=(not picked) or bool(done)):
+            ans = {"action": "submit", "zones": [c for c in order if c in picked], "nonce": f"fb{datetime.now().timestamp()}"}
+        if b2.button("今天不指派分區", use_container_width=True, disabled=bool(done)):
+            ans = {"action": "skip", "zones": [], "nonce": f"fb{datetime.now().timestamp()}"}
 
     if missing_reason:
         st.warning("要作廢的聯單請填寫原因才能送出。")
