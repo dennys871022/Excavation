@@ -11,14 +11,19 @@ import hashlib
 import hmac
 import json
 from datetime import datetime, timedelta
+from pathlib import Path
 
 import pandas as pd
 import streamlit as st
+import streamlit.components.v1 as components
 
 from config import LOOSE_SOIL_FACTOR
 from data_store import _clean_serial, _is_voided, filter_active_dispatch_logs, load_sheet_data, save_global_pref
 from stage_calc import get_stage_index
-from zone_picker import zone_map_picker
+from zones import get_stage_remaining_capacity
+
+# 手機點選分區的地圖元件（zone_tap/index.html）：點選在手機上直接處理，只有按送出才回傳
+_zone_tap = components.declare_component("zone_tap", path=str(Path(__file__).parent / "zone_tap"))
 
 PREF_FIELD = "全域_今日分區"
 
@@ -89,21 +94,24 @@ def render(df_results, global_stage_choice):
 
     st.markdown("#### 📍 ② 今日出土分區")
 
-    # 手機上整張地圖太小，分成西區／東區兩塊各自放大顯示（兩區選的分區會合在一起）
+    stage_idx = get_stage_index(global_stage_choice)
+    zone_data, order = [], ["開挖前土方"]
     if not df_results.empty:
         x_split = df_results.loc[df_results["分區代號"] == "A7", "x_min"]
         x_split = float(x_split.iloc[0]) if len(x_split) else float(df_results["x_center"].median())
-        west = df_results[df_results["x_center"] < x_split]
-        east = df_results[df_results["x_center"] >= x_split]
-        part = st.radio("選擇區域", ["東區（A7～F'16、滯洪池A、油槽）", "西區（A1～E3、滯洪池BC）"],
-                        horizontal=True, key="pick_part", label_visibility="collapsed")
-        sub = east if part.startswith("東") else west
-        h = 380 if part.startswith("東") else 460
-        zone_map_picker(sub, "pick_zones", get_stage_index(global_stage_choice), excavated,
-                        chart_key="pick_map_east" if part.startswith("東") else "pick_map_west",
-                        height=h, marker_size=26)
-    codes = df_results["分區代號"].tolist() if not df_results.empty else []
-    zones = st.multiselect("已選分區（也可以直接在這裡增減）", ["開挖前土方"] + codes, key="pick_zones")
+        for _, z in df_results.iterrows():
+            c = z["分區代號"]
+            if stage_idx is None:
+                stat = "open"
+            else:
+                cap = get_stage_remaining_capacity(c, df_results, stage_idx, excavated)
+                stat = "idle" if cap is None else ("full" if cap <= 0 else "open")
+            zone_data.append({"code": c, "x0": float(z["x_min"]), "x1": float(z["x_max"]),
+                              "y0": float(z["y_min"]), "y1": float(z["y_max"]), "st": stat,
+                              "part": "W" if z["x_center"] < x_split else "E"})
+            order.append(c)
+    done = st.session_state.get("pick_done_nonce")
+    ans = _zone_tap(zones=zone_data, order=order, disabled=bool(done), key="zone_tap", default=None)
 
     if missing_reason:
         st.warning("要作廢的聯單請填寫原因才能送出。")
@@ -115,13 +123,17 @@ def render(df_results, global_stage_choice):
             if voids:
                 msg.append(f"作廢 {len(voids)} 張聯單")
             msg.append(f"分區：{'、'.join(z)}" if z else "今天不指派分區")
-            st.success("已送出：" + "；".join(msg) + "。電腦會接著自動處理並產出報表，可以關掉這個頁面了。")
+            st.session_state["pick_done_msg"] = "已送出：" + "；".join(msg) + "。電腦會接著自動處理並產出報表，可以關掉這個頁面了。"
+            return True
+        return False
 
-    c1, c2 = st.columns(2)
-    with c1:
-        if st.button("✅ 送出", type="primary", use_container_width=True, disabled=(not zones) or missing_reason):
-            _send(list(zones))
-    with c2:
-        if st.button("今天不指派分區", use_container_width=True, disabled=missing_reason,
-                     help="有選作廢的話，作廢一樣會送出"):
-            _send([])
+    # 地圖元件按下「送出」或「今天不指派分區」時才會進來（每次按都有新的 nonce）
+    if ans and ans.get("nonce") and ans.get("nonce") != st.session_state.get("pick_seen_nonce"):
+        st.session_state["pick_seen_nonce"] = ans["nonce"]
+        if missing_reason:
+            st.error("有勾選要作廢的聯單，但還沒填原因，請填好後再按一次送出。")
+        elif _send(list(ans.get("zones") or []) if ans.get("action") == "submit" else []):
+            st.session_state["pick_done_nonce"] = ans["nonce"]
+            st.rerun()
+    if st.session_state.get("pick_done_msg"):
+        st.success(st.session_state["pick_done_msg"])
