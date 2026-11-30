@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root { --open:#cfe1fb; --full:#cdeedb; --idle:#e6e8ec; --pick:#ff8c00; --edge:#8a93a3; }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  body { margin: 0; font-family: "Microsoft JhengHei", "PingFang TC", "Noto Sans TC", sans-serif; color: #222; }
+  .tabs { display: flex; gap: 6px; margin-bottom: 6px; }
+  .tabs button, .btn { flex: 1; padding: 10px 6px; font-size: 15px; border: 1px solid #c9ced6; background: #fff; border-radius: 8px; }
+  .tabs button.on { background: #2b7de9; color: #fff; border-color: #2b7de9; font-weight: bold; }
+  svg { width: 100%; height: auto; display: block; touch-action: manipulation; user-select: none; }
+  svg rect { stroke: var(--edge); stroke-width: 0.6; cursor: pointer; }
+  svg text { font-size: 3.2px; pointer-events: none; text-anchor: middle; dominant-baseline: central; }
+  .row { display: flex; gap: 6px; align-items: center; margin: 6px 0; flex-wrap: wrap; }
+  .legend span { display: inline-flex; align-items: center; gap: 3px; font-size: 12px; margin-right: 8px; }
+  .legend i { width: 14px; height: 14px; border: 1px solid #999; display: inline-block; }
+  .pre { padding: 8px 12px; font-size: 14px; border: 1px solid #c9ced6; border-radius: 8px; background: #fff; }
+  .pre.on { background: var(--pick); color: #fff; border-color: var(--pick); font-weight: bold; }
+  #sel { font-weight: bold; color: #c25e00; font-size: 15px; min-height: 22px; word-break: break-all; }
+  .btn.primary { background: #ff4b4b; color: #fff; border-color: #ff4b4b; font-weight: bold; }
+  .btn:disabled { opacity: .45; }
+</style>
+</head>
+<body>
+<div class="tabs"><button id="tE" class="on">東區（A7～F'16）</button><button id="tW">西區（A1～E3）</button></div>
+<svg id="map" xmlns="http://www.w3.org/2000/svg"></svg>
+<div class="row legend">
+  <span><i style="background:var(--open)"></i>還有可挖量</span><span><i style="background:var(--full)"></i>已達標</span>
+  <span><i style="background:var(--idle)"></i>無目標</span><span><i style="background:var(--pick)"></i>已選取</span>
+</div>
+<div class="row"><button id="pre" class="pre">開挖前土方</button><button id="clr" class="pre">清除</button></div>
+<div id="sel"></div>
+<div class="row" style="margin-top:10px">
+  <button id="ok" class="btn primary">✅ 送出</button>
+  <button id="skip" class="btn">今天不指派分區</button>
+</div>
+<script>
+// 不靠伺服器：點選、切換都在手機上處理，只有按「送出」時才回傳給 Streamlit
+const send = (type, data) => window.parent.postMessage(Object.assign({isStreamlitMessage: true, type}, data), "*");
+const fit = () => send("streamlit:setFrameHeight", {height: document.body.scrollHeight + 8});
+let zones = [], order = [], chosen = new Set(), view = "E", ready = false, disabled = false;
+const COLOR = {open: "var(--open)", full: "var(--full)", idle: "var(--idle)"};
+const svg = document.getElementById("map");
+
+function draw() {
+  const list = zones.filter(z => z.part === view);
+  if (!list.length) { svg.innerHTML = ""; return; }
+  const x0 = Math.min(...list.map(z => z.x0)), x1 = Math.max(...list.map(z => z.x1));
+  const y0 = Math.min(...list.map(z => z.y0)), y1 = Math.max(...list.map(z => z.y1));
+  const pad = 1.5;
+  svg.setAttribute("viewBox", `${x0 - pad} ${-y1 - pad} ${x1 - x0 + 2 * pad} ${y1 - y0 + 2 * pad}`);
+  svg.innerHTML = list.map(z =>
+    `<g data-c="${z.code}"><rect x="${z.x0}" y="${-z.y1}" width="${z.x1 - z.x0}" height="${z.y1 - z.y0}" ` +
+    `fill="${chosen.has(z.code) ? "var(--pick)" : COLOR[z.st]}"/>` +
+    `<text x="${(z.x0 + z.x1) / 2}" y="${-(z.y0 + z.y1) / 2}" style="font-size:${Math.min(3.4, (z.x1 - z.x0) / 3.2)}px">${z.code}</text></g>`).join("");
+  fit();
+}
+function refresh() {
+  document.querySelectorAll("#map g").forEach(g => {
+    const c = g.dataset.c, z = zones.find(q => q.code === c);
+    g.querySelector("rect").setAttribute("fill", chosen.has(c) ? "var(--pick)" : COLOR[z.st]);
+  });
+  document.getElementById("pre").classList.toggle("on", chosen.has("開挖前土方"));
+  const s = order.filter(c => chosen.has(c));
+  document.getElementById("sel").textContent = "已選：" + (s.length ? s.join("、") : "（尚未選擇）");
+  document.getElementById("ok").disabled = disabled || !s.length;
+  document.getElementById("skip").disabled = disabled;
+}
+function toggle(c) { chosen.has(c) ? chosen.delete(c) : chosen.add(c); refresh(); }
+svg.addEventListener("click", e => { const g = e.target.closest("g"); if (g) toggle(g.dataset.c); });
+document.getElementById("pre").onclick = () => toggle("開挖前土方");
+document.getElementById("clr").onclick = () => { chosen.clear(); refresh(); };
+document.getElementById("tE").onclick = () => { view = "E"; tabs(); draw(); };
+document.getElementById("tW").onclick = () => { view = "W"; tabs(); draw(); };
+function tabs() { document.getElementById("tE").classList.toggle("on", view === "E"); document.getElementById("tW").classList.toggle("on", view === "W"); }
+const submit = action => send("streamlit:setComponentValue", {dataType: "json",
+  value: {action, zones: action === "skip" ? [] : order.filter(c => chosen.has(c)), nonce: Date.now()}});
+document.getElementById("ok").onclick = () => submit("submit");
+document.getElementById("skip").onclick = () => submit("skip");
+
+window.addEventListener("message", e => {
+  if (e.data.type !== "streamlit:render") return;
+  const a = e.data.args;
+  disabled = !!a.disabled;
+  if (!ready) {                       // 只在第一次載入地圖，之後保留手機上的選取狀態
+    zones = a.zones; order = a.order; ready = true; draw();
+  }
+  refresh();
+});
+send("streamlit:componentReady", {apiVersion: 1});
+</script>
+</body>
+</html>
