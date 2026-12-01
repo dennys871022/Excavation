@@ -464,6 +464,9 @@ def render(df_results, global_stage_choice):
                 st.write("")
                 st.write("")
                 apply_clicked = st.button("套用到勾選的紀錄", use_container_width=True)
+                force_over = st.checkbox("允許超挖（不檢查容量）", value=False, key="bulk_force_over",
+                                         help="平常不要勾：系統會依各分區在本階段的剩餘容量分配，滿了就停，"
+                                              "多的車次維持「未指定」。只有確定要讓所選分區超挖時才勾選。")
 
             # 顯示目前選定分區在本階段還剩多少可挖，方便你先評估夠不夠分
             _cap_stage_idx = get_stage_index(global_stage_choice)
@@ -490,11 +493,12 @@ def render(df_results, global_stage_choice):
                             original_indices = checked_rows['orig_index'].tolist()
                             n_zones = len(selected_zones)
 
-                            if n_zones == 1:
-                                # 只選1個分區＝全部指定同一區（維持原本行為，不做容量判斷）
-                                assigned_zones = [selected_zones[0]] * len(original_indices)
+                            if force_over:
+                                # 勾了「允許超挖」：不檢查容量，全部輪流指定到所選分區
+                                assigned_zones = [selected_zones[i % n_zones] for i in range(len(original_indices))]
                                 unassigned_count = 0
                             else:
+                                # 不論選1個或多個分區，都依剩餘容量分配（只選1區也會在滿了時停下）
                                 # 依各分區在目前階段的剩餘容量分配：挖滿的自動跳過，多的維持未指定
                                 truck_vols = pd.to_numeric(
                                     checked_rows.get('載運方量(m³)', pd.Series([12.0] * len(checked_rows))),
@@ -518,7 +522,7 @@ def render(df_results, global_stage_choice):
 
                             if save_sheet_data("dispatch_logs", df_logs):
                                 sync_stage_daily_log(global_stage_choice, df_results)
-                                if n_zones == 1:
+                                if n_zones == 1 and unassigned_count == 0:
                                     st.success(f"成功更新 {applied_count} 筆紀錄，全部指定至【{selected_zones[0]}】！本日「{global_stage_choice}」逐日紀錄已同步寫入雲端。")
                                 else:
                                     from collections import Counter
