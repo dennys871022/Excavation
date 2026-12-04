@@ -381,7 +381,8 @@ def _view_weekly(port, alltp):
 
 
 def _view_monthly(port, alltp, fda):
-    months = sorted(port["month"].unique())
+    # 月份清單含 FDA 的月份（FDA 土方交換比台北港早開始，例如 5、6 月），FDA 方量才不會漏算
+    months = sorted(set(port["month"].unique()) | (set(fda["month"].unique()) if len(fda) else set()))
     c1, c2 = st.columns(2)
     ms = c1.selectbox("起始月份", months, index=0, key="ana_m_start")
     me = c2.selectbox("結束月份", months, index=len(months) - 1, key="ana_m_end")
@@ -613,8 +614,9 @@ def render(df_results=None, global_stage_choice=None):
         return
 
     with st.expander("📥 匯出 Excel（日報表、週度、月度、宜蘭車隊四項的全部數據）", expanded=False):
-        all_dates = sorted(pd.to_datetime(port["日期"]).dt.date.unique())
-        xs, xe = _range_picker("匯出區間（預設全部日期）", all_dates, "ana_xlsx_range")
+        all_dates = sorted(set(pd.to_datetime(port["日期"]).dt.date.unique())
+                           | (set(pd.to_datetime(fda["日期"]).dt.date.unique()) if len(fda) else set()))   # 含台北港開始前的 FDA
+        xs, xe = _range_picker("匯出區間（預設全部日期，含台北港開始前的 FDA）", all_dates, "ana_xlsx_range")
         if st.button("產生 Excel", key="ana_xlsx_build", use_container_width=True):
             from analytics_export import build_excel
             fleet = _clean_fleet(load_sheet_data(FLEET_SHEET))

@@ -120,8 +120,9 @@ def build_excel(port_all, alltp_all, fda_all, fleet, start, end):
                                          include_groups=False)
         w = w.join(wa)
         w["異常與補登率(%)"] = (w["作廢補登筆數"] / w["全部紀錄含作廢"] * 100).round(1)
-        if len(fda):
-            w = w.join(fda.groupby("week")["vol"].sum().rename("FDA方量")).fillna({"FDA方量": 0})
+        if len(fda):   # outer：只有 FDA、沒有台北港的週（例如台北港開始前）也要列出
+            w = w.join(fda.groupby("week")["vol"].sum().rename("FDA方量"), how="outer").sort_index()
+            w = w.fillna({"FDA方量": 0, "總趟次": 0, "出土量": 0, "出土天數": 0, "全部紀錄含作廢": 0, "作廢補登筆數": 0})
         w = w.reset_index().rename(columns={"week": "週次", "出土量": "出土量(m³)", "平均完成時間": "平均完成時間(分)",
                                             "平均運送時間": "平均運送時間(分)", "FDA方量": "FDA方量(m³)"})
         for c in ["出土量(m³)", "平均完成時間(分)", "平均運送時間(分)", "FDA方量(m³)"]:
@@ -145,8 +146,9 @@ def build_excel(port_all, alltp_all, fda_all, fleet, start, end):
                                           include_groups=False)
         m = m.join(ma)
         m["異常率(%)"] = (m["作廢補登筆數"] / m["全部紀錄含作廢"] * 100).round(1)
-        if len(fda):
-            m = m.join(fda.groupby("month").agg(FDA車次=("trips", "sum"), FDA方量=("vol", "sum"))).fillna({"FDA車次": 0, "FDA方量": 0})
+        if len(fda):   # outer：只有 FDA 的月份（例如 5、6 月）也要列出
+            m = m.join(fda.groupby("month").agg(FDA車次=("trips", "sum"), FDA方量=("vol", "sum")), how="outer").sort_index()
+            m = m.fillna({"FDA車次": 0, "FDA方量": 0, "總車次": 0, "出土量": 0, "出土天數": 0, "全部紀錄含作廢": 0, "作廢補登筆數": 0})
         m = m.reset_index().rename(columns={"month": "月份", "出土量": "出土量(m³)", "平均完成時間": "平均完成時間(分)",
                                             "平均運送時間": "平均運送時間(分)", "FDA方量": "FDA方量(m³)"})
         for c in ["出土量(m³)", "平均完成時間(分)", "平均運送時間(分)", "FDA方量(m³)"]:
