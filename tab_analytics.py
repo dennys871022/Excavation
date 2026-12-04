@@ -612,6 +612,21 @@ def render(df_results=None, global_stage_choice=None):
         st.info("目前沒有有效的台北港紀錄可分析。")
         return
 
+    with st.expander("📥 匯出 Excel（日報表、週度、月度、宜蘭車隊四項的全部數據）", expanded=False):
+        all_dates = sorted(pd.to_datetime(port["日期"]).dt.date.unique())
+        xs, xe = _range_picker("匯出區間（預設全部日期）", all_dates, "ana_xlsx_range")
+        if st.button("產生 Excel", key="ana_xlsx_build", use_container_width=True):
+            from analytics_export import build_excel
+            fleet = _clean_fleet(load_sheet_data(FLEET_SHEET))
+            with st.spinner("整理資料中…"):
+                data, names = build_excel(port, alltp, fda, fleet, xs.strftime("%Y-%m-%d"), xe.strftime("%Y-%m-%d"))
+            st.session_state["ana_xlsx"] = (data, f"聯單進階分析_{xs:%Y%m%d}-{xe:%Y%m%d}.xlsx", names)
+        if st.session_state.get("ana_xlsx"):
+            data, fname, names = st.session_state["ana_xlsx"]
+            st.download_button(f"⬇️ 下載 {fname}", data, file_name=fname, use_container_width=True, type="primary",
+                               mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", key="ana_xlsx_dl")
+            st.caption("工作表：" + "、".join(names))
+
     st.toggle("顯示資料標籤", value=False, key="ana_labels", help="開啟後所有圖表都會標出數值；每日出車趨勢柱頂的當日總車數則一律顯示。")
     view = st.radio("分析項目", ["日報表與車輛分析", "週度趨勢與分析", "月度結算與比較", "宜蘭車隊"], horizontal=True, key="analytics_view")
     if view == "日報表與車輛分析":
