@@ -2,10 +2,12 @@
 
 import math
 from datetime import datetime, timedelta
+from pathlib import Path
 
 import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
+import streamlit.components.v1 as components
 from config import LOOSE_SOIL_FACTOR
 from data_store import filter_active_dispatch_logs, load_sheet_data, save_sheet_data
 from stage_calc import compute_stage_overview, get_stage_index
@@ -54,25 +56,36 @@ def _finish_date(start, work_days, off_weekdays, off_dates=frozenset()):
         d += timedelta(days=1)
 
 
-def _extra_dates_picker(default_day):
-    """其他不收土日期：點日曆就加入清單（日曆會清空，可以接著點下一天），清單裡按 × 移除。回傳日期 set。"""
-    sel_key, pick_key = "grid_est_extra_sel", "grid_est_extra_pick"
-    lab = lambda d: f"{d:%Y/%m/%d}（{_WEEKDAYS[d.weekday()]}）"
+_DM_DIR = Path(__file__).parent / "date_multi"
+try:
+    _date_multi = components.declare_component("date_multi", path=str(_DM_DIR)) if (_DM_DIR / "index.html").exists() else None
+except Exception:
+    _date_multi = None
 
-    def _add():
-        d = st.session_state.get(pick_key)
-        if d is not None:
-            cur = set(st.session_state.get(sel_key, []))
-            cur.add(lab(d))
-            st.session_state[sel_key] = sorted(cur)
-        st.session_state[pick_key] = None          # 清空日曆，方便接著點下一天
 
-    st.date_input("其他不收土日期：點日曆選一天就會加入（可以連續點）", value=None, key=pick_key,
-                  on_change=_add, format="YYYY/MM/DD", min_value=default_day - timedelta(days=366),
-                  help="例如臨時停工、颱風、台北港公告不收土的日子。")
-    chosen = st.multiselect("已加入的不收土日期（按 × 移除）", options=sorted(st.session_state.get(sel_key, [])),
-                            key=sel_key, placeholder="還沒有加入任何日期")
-    return {datetime.strptime(x[:10], "%Y/%m/%d").date() for x in chosen}
+def _extra_dates_picker(today, off_weekdays=(), holidays=frozenset()):
+    """其他不收土日期：月曆在瀏覽器裡直接連續點選（不用等），按「確認加入」才回傳一次。回傳日期 set。"""
+    key = "grid_est_extra_dates"
+    cur = st.session_state.get(key, [])
+    st.markdown("其他不收土日期（臨時停工、颱風、台北港公告不收土等）：**連續點完再按「✅ 確認加入」**")
+    if _date_multi is not None:
+        lo, hi = today - timedelta(days=60), today + timedelta(days=730)
+        hol = sorted(f"{d:%Y-%m-%d}" for d in holidays if lo <= d <= hi)
+        ans = _date_multi(selected=cur, off_weekdays=sorted(off_weekdays), holidays=hol,
+                          today=f"{today:%Y-%m-%d}", key="grid_est_extra_cal", default=None)
+        if ans and ans.get("nonce") != st.session_state.get("grid_est_extra_nonce"):
+            st.session_state["grid_est_extra_nonce"] = ans["nonce"]
+            st.session_state[key] = list(ans.get("dates") or [])
+            cur = st.session_state[key]
+    else:   # 找不到月曆元件時退回文字輸入
+        txt = st.text_input("其他不收土日期（用逗號分開）", value=", ".join(cur), placeholder="例如 2027/01/18, 2027/01/19")
+        cur = []
+        for t in txt.replace("，", ",").split(","):
+            try:
+                cur.append(f"{pd.to_datetime(t.strip()).date():%Y-%m-%d}") if t.strip() else None
+            except Exception:
+                st.warning(f"看不懂的日期：{t}")
+    return {datetime.strptime(x, "%Y-%m-%d").date() for x in cur}
 
 
 def _fmt_date(d):
@@ -236,7 +249,7 @@ def render(df_results, global_stage_choice):
             _off = {_WEEKDAYS.index(n) for n in _off_names}
             _use_hol = st.checkbox("國定假日不收土（含補假）", value=True, key="grid_est_hol",
                                    help=f"依人事行政總處辦公日曆表，目前內建到 {TW_HOLIDAYS_LAST:%Y/%m/%d}")
-            _extra = _extra_dates_picker(_tw_today)
+            _extra = _extra_dates_picker(_tw_today, _off, TW_HOLIDAYS if _use_hol else frozenset())
             _off_dates = frozenset((TW_HOLIDAYS if _use_hol else set()) | _extra)
 
         _rows = []

@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  body { margin: 0; font-family: "Microsoft JhengHei", "PingFang TC", "Noto Sans TC", sans-serif; color: #222; }
+  .bar { display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; }
+  .bar b { font-size: 16px; }
+  .nav { border: 1px solid #c9ced6; background: #fff; border-radius: 8px; padding: 6px 14px; font-size: 16px; cursor: pointer; }
+  table { width: 100%; border-collapse: separate; border-spacing: 4px; table-layout: fixed; }
+  th { font-size: 13px; color: #666; font-weight: normal; padding: 2px 0; }
+  td { text-align: center; padding: 0; }
+  td button { width: 100%; aspect-ratio: 1.6; max-height: 40px; border: 1px solid #d6dae1; background: #fff; border-radius: 6px;
+              font-size: 15px; cursor: pointer; }
+  td button.off { background: #eceef2; color: #999; }
+  td button.today { border: 2px solid #2b7de9; }
+  td button.sel { background: #ff8c00; color: #fff; border-color: #ff8c00; font-weight: bold; }
+  .legend { font-size: 12px; color: #555; margin: 4px 2px; }
+  .legend i { display: inline-block; width: 12px; height: 12px; border: 1px solid #aaa; vertical-align: -1px; margin: 0 3px 0 8px; }
+  #list { font-size: 14px; color: #c25e00; font-weight: bold; min-height: 20px; margin: 6px 2px; word-break: break-all; }
+  .row { display: flex; gap: 6px; margin-top: 6px; }
+  .btn { flex: 1; padding: 10px; font-size: 15px; border-radius: 8px; border: 1px solid #c9ced6; background: #fff; cursor: pointer; }
+  .btn.primary { background: #ff4b4b; border-color: #ff4b4b; color: #fff; font-weight: bold; }
+  #msg { font-size: 13px; color: #1e8e3e; min-height: 18px; margin-top: 4px; }
+</style>
+</head>
+<body>
+<div class="bar"><button class="nav" id="prev">◀</button><b id="title"></b><button class="nav" id="next">▶</button></div>
+<table><thead><tr><th>一</th><th>二</th><th>三</th><th>四</th><th>五</th><th>六</th><th>日</th></tr></thead><tbody id="grid"></tbody></table>
+<div class="legend"><i style="background:#ff8c00"></i>已選（不收土）<i style="background:#eceef2"></i>已扣除（週末／國定假日）<i style="border:2px solid #2b7de9"></i>今天</div>
+<div id="list"></div>
+<div class="row"><button class="btn primary" id="ok">✅ 確認加入</button><button class="btn" id="clr">全部清除</button></div>
+<div id="msg"></div>
+<script>
+// 點選都在瀏覽器處理，按「確認加入」才回傳一次給 Streamlit
+const send = (type, data) => window.parent.postMessage(Object.assign({isStreamlitMessage: true, type}, data), "*");
+const fit = () => send("streamlit:setFrameHeight", {height: document.body.scrollHeight + 6});
+const WD = ["週一","週二","週三","週四","週五","週六","週日"];
+let sel = new Set(), off = new Set(), hol = new Set(), today = "", y = 0, m = 0, ready = false;
+const pad = n => String(n).padStart(2, "0");
+const key = (yy, mm, dd) => `${yy}-${pad(mm + 1)}-${pad(dd)}`;
+function draw() {
+  document.getElementById("title").textContent = `${y} 年 ${m + 1} 月`;
+  const first = new Date(y, m, 1), days = new Date(y, m + 1, 0).getDate();
+  let lead = (first.getDay() + 6) % 7, html = "<tr>", col = 0;
+  for (let i = 0; i < lead; i++, col++) html += "<td></td>";
+  for (let d = 1; d <= days; d++, col++) {
+    if (col && col % 7 === 0) html += "</tr><tr>";
+    const k = key(y, m, d), wd = (new Date(y, m, d).getDay() + 6) % 7;
+    const cls = [sel.has(k) ? "sel" : "", (off.has(wd) || hol.has(k)) ? "off" : "", k === today ? "today" : ""].join(" ");
+    html += `<td><button class="${cls}" data-k="${k}">${d}</button></td>`;
+  }
+  while (col % 7) { html += "<td></td>"; col++; }
+  document.getElementById("grid").innerHTML = html + "</tr>";
+  list(); fit();
+}
+function list() {
+  const s = [...sel].sort();
+  document.getElementById("list").textContent = s.length
+    ? `已選 ${s.length} 天：` + s.map(k => { const [a, b, c] = k.split("-"); return `${+b}/${+c}(${WD[(new Date(+a, +b - 1, +c).getDay() + 6) % 7].slice(1)})`; }).join("、")
+    : "還沒有選任何日期";
+}
+document.getElementById("grid").addEventListener("click", e => {
+  const b = e.target.closest("button"); if (!b) return;
+  const k = b.dataset.k; sel.has(k) ? sel.delete(k) : sel.add(k);
+  b.classList.toggle("sel", sel.has(k)); list();
+  document.getElementById("msg").textContent = "尚未確認：按「✅ 確認加入」才會重新計算";
+  document.getElementById("msg").style.color = "#c25e00";
+});
+document.getElementById("prev").onclick = () => { m--; if (m < 0) { m = 11; y--; } draw(); };
+document.getElementById("next").onclick = () => { m++; if (m > 11) { m = 0; y++; } draw(); };
+document.getElementById("clr").onclick = () => { sel.clear(); draw();
+  document.getElementById("msg").textContent = "已清除，按「✅ 確認加入」才會套用"; document.getElementById("msg").style.color = "#c25e00"; };
+document.getElementById("ok").onclick = () => {
+  send("streamlit:setComponentValue", {dataType: "json", value: {dates: [...sel].sort(), nonce: Date.now()}});
+  document.getElementById("msg").textContent = "✅ 已送出，預計出完日期重新計算中…"; document.getElementById("msg").style.color = "#1e8e3e";
+};
+window.addEventListener("message", e => {
+  if (e.data.type !== "streamlit:render") return;
+  const a = e.data.args;
+  if (!ready) {                      // 只在第一次載入，之後保留畫面上的選取狀態
+    sel = new Set(a.selected || []); off = new Set(a.off_weekdays || []); hol = new Set(a.holidays || []);
+    today = a.today; [y, m] = [+today.slice(0, 4), +today.slice(5, 7) - 1]; ready = true; draw();
+  } else {                           // 每週不收土、國定假日的勾選改了，只更新灰色標示
+    off = new Set(a.off_weekdays || []); hol = new Set(a.holidays || []); draw();
+  }
+});
+send("streamlit:componentReady", {apiVersion: 1});
+</script>
+</body>
+</html>
