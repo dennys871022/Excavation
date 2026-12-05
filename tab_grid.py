@@ -54,6 +54,27 @@ def _finish_date(start, work_days, off_weekdays, off_dates=frozenset()):
         d += timedelta(days=1)
 
 
+def _extra_dates_picker(default_day):
+    """其他不收土日期：點日曆就加入清單（日曆會清空，可以接著點下一天），清單裡按 × 移除。回傳日期 set。"""
+    sel_key, pick_key = "grid_est_extra_sel", "grid_est_extra_pick"
+    lab = lambda d: f"{d:%Y/%m/%d}（{_WEEKDAYS[d.weekday()]}）"
+
+    def _add():
+        d = st.session_state.get(pick_key)
+        if d is not None:
+            cur = set(st.session_state.get(sel_key, []))
+            cur.add(lab(d))
+            st.session_state[sel_key] = sorted(cur)
+        st.session_state[pick_key] = None          # 清空日曆，方便接著點下一天
+
+    st.date_input("其他不收土日期：點日曆選一天就會加入（可以連續點）", value=None, key=pick_key,
+                  on_change=_add, format="YYYY/MM/DD", min_value=default_day - timedelta(days=366),
+                  help="例如臨時停工、颱風、台北港公告不收土的日子。")
+    chosen = st.multiselect("已加入的不收土日期（按 × 移除）", options=sorted(st.session_state.get(sel_key, [])),
+                            key=sel_key, placeholder="還沒有加入任何日期")
+    return {datetime.strptime(x[:10], "%Y/%m/%d").date() for x in chosen}
+
+
 def _fmt_date(d):
     return "—" if d is None else f"{d:%Y/%m/%d}（{_WEEKDAYS[d.weekday()]}）"
 
@@ -215,16 +236,7 @@ def render(df_results, global_stage_choice):
             _off = {_WEEKDAYS.index(n) for n in _off_names}
             _use_hol = st.checkbox("國定假日不收土（含補假）", value=True, key="grid_est_hol",
                                    help=f"依人事行政總處辦公日曆表，目前內建到 {TW_HOLIDAYS_LAST:%Y/%m/%d}")
-            _extra_txt = st.text_input("其他不收土日期（選填，用逗號分開）", value="", key="grid_est_extra",
-                                       placeholder="例如 2027/01/18, 2027/01/19")
-            _extra = set()
-            for _t in _extra_txt.replace("，", ",").split(","):
-                _t = _t.strip()
-                if _t:
-                    try:
-                        _extra.add(pd.to_datetime(_t).date())
-                    except Exception:
-                        st.warning(f"看不懂的日期：{_t}")
+            _extra = _extra_dates_picker(_tw_today)
             _off_dates = frozenset((TW_HOLIDAYS if _use_hol else set()) | _extra)
 
         _rows = []
