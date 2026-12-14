@@ -6,6 +6,7 @@ import re
 import streamlit as st
 from datetime import datetime
 from datetime import timedelta
+from daily_alerts import STOCK_ALERT_LEFT, manifest_stock, stock_alert_lines
 from data_store import load_sheet_data, save_sheet_data
 from pdf_reports import generate_delivery_pdf
 
@@ -16,6 +17,18 @@ def render(df_results, global_stage_choice):
     df_delivery = load_sheet_data("manifest_delivery")
     if df_delivery.empty:
         df_delivery = pd.DataFrame(columns=["交付日期", "交付時間", "廠商名稱", "聯單類型", "起始序號", "發放張數", "簽收人姓名", "簽名資料"])
+
+    if not df_delivery.empty:
+        try:
+            _stock = manifest_stock(df_delivery, load_sheet_data("dispatch_logs"))
+            for _line in stock_alert_lines(_stock):
+                st.warning(_line)
+            if _stock:
+                st.caption(f"現場聯單存量（剩 {STOCK_ALERT_LEFT} 張以內會在 Discord 提醒）：" + "　".join(
+                    f"{r['類型']} 用到 {r['用到'] if r['用到'] is not None else '－'}／交付到 {r['交付到']}，剩 {max(r['剩餘'], 0)} 張"
+                    for r in _stock))
+        except Exception as e:
+            st.caption(f"聯單存量檢查失敗：{e}")
 
     if not df_delivery.empty:
         try:
