@@ -18,7 +18,10 @@ import streamlit as st
 import streamlit.components.v1 as components
 
 from config import LOOSE_SOIL_FACTOR
-from data_store import _clean_serial, _is_voided, filter_active_dispatch_logs, load_sheet_data, save_global_pref
+from daily_alerts import DISMISS_FIELD, NOTE_OPTIONS, dump_dismissed, fmt_day, manifest_stock, parse_dismissed, \
+    pending_zero_days, stock_alert_lines
+from data_store import (_clean_serial, _is_voided, _save_daily_notes_sorted, _upsert_daily_notes_field,
+                        filter_active_dispatch_logs, load_global_prefs, load_sheet_data, save_global_pref)
 from stage_calc import get_stage_index
 from zones import get_stage_remaining_capacity
 
@@ -151,3 +154,86 @@ def render(df_results, global_stage_choice):
             st.rerun()
     if st.session_state.get("pick_done_msg"):
         st.success(st.session_state["pick_done_msg"])
+
+    _render_zero_days(raw, global_stage_choice, day)
+    _render_stock(raw)
+
+
+def _render_zero_days(raw, stage, today):
+    """③ 台北港沒出土的日期（FDA 不算）：問要不要存特例，備註用下拉選單（台北港暫停收土／自行填寫）。"""
+    st.markdown("#### 📅 ③ 未出土日期要不要存特例？")
+    if st.session_state.get("pick_zero_msg"):
+        st.success(st.session_state.pop("pick_zero_msg"))
+    ss = load_sheet_data("stage_settings")
+    start = None
+    if ss is not None and not ss.empty and "階段名稱" in ss.columns and "預計開始時間" in ss.columns:
+        row = ss[ss["階段名稱"] == stage]
+        if len(row):
+            start = pd.to_datetime(row.iloc[0]["預計開始時間"], errors="coerce")
+            start = None if pd.isna(start) else start.date()
+    start = max(start, today - timedelta(days=60)) if start else today - timedelta(days=14)
+    prefs = load_global_prefs()
+    dismissed = parse_dismissed(prefs.get(DISMISS_FIELD))
+    notes = load_sheet_data("stage_daily_notes")
+    days = pending_zero_days(raw, notes, stage, start, today, dismissed)
+    if not days:
+        st.caption(f"{stage}：沒有待處理的未出土日期。")
+        return
+    st.caption(f"{stage}：下面這些日子台北港沒有出土（只有 FDA 的也算沒出土）。勾「存特例」並選備註後按儲存；"
+               "沒勾的日期會記成「不存特例」，之後不再問。備註含「台北港」的日期會顯示在明細表，但不算進工期與平均功率。")
+    ed = st.data_editor(
+        pd.DataFrame({"日期": [fmt_day(d) for d in days], "存特例": [False] * len(days),
+                      "備註": [NOTE_OPTIONS[0]] * len(days), "自行填寫內容": [""] * len(days)}),
+        column_config={
+            "日期": st.column_config.TextColumn(disabled=True),
+            "存特例": st.column_config.CheckboxColumn(default=False),
+            "備註": st.column_config.SelectboxColumn(options=NOTE_OPTIONS, required=True),
+            "自行填寫內容": st.column_config.TextColumn(help="備註選「自行填寫」時填這裡"),
+        },
+        hide_index=True, use_container_width=True, key="pick_zero_days")
+    if st.button("💾 儲存未出土日期設定", key="pick_zero_save"):
+        missing = [r["日期"] for _, r in ed.iterrows()
+                   if r["存特例"] and r["備註"] == "自行填寫" and not str(r["自行填寫內容"] or "").strip()]
+        if missing:
+            st.error("備註選「自行填寫」的日期要填內容：" + "、".join(missing))
+            return
+        upd = notes.copy() if notes is not None and not notes.empty else pd.DataFrame(
+            columns=['階段名稱', '日期', '內控預計車次', '實際車次', '差異', '當日運棄量', '累計運棄量', '剩餘土方量', '備註', '計入工期'])
+        for c in ("階段名稱", "日期", "備註", "計入工期"):
+            if c not in upd.columns:
+                upd[c] = None
+        upd["備註"] = upd["備註"].astype(object)
+        upd["計入工期"] = upd["計入工期"].astype(object)
+        saved, skipped = [], set()
+        for d, (_, r) in zip(days, ed.iterrows()):
+            if r["存特例"]:
+                note = str(r["自行填寫內容"]).strip() if r["備註"] == "自行填寫" else r["備註"]
+                upd = _upsert_daily_notes_field(upd, stage, f"{d:%Y-%m-%d}", "計入工期", True)
+                upd = _upsert_daily_notes_field(upd, stage, f"{d:%Y-%m-%d}", "備註", note)
+                saved.append(d)
+            else:
+                skipped.add(d)
+        ok = True
+        if saved:
+            ok = _save_daily_notes_sorted(upd)
+        if ok and skipped:
+            ok = save_global_pref(DISMISS_FIELD, dump_dismissed(dismissed | skipped))
+        if ok:
+            st.session_state["pick_zero_msg"] = f"已儲存：存特例 {len(saved)} 天、不存特例 {len(skipped)} 天。"
+            st.rerun()
+
+
+def _render_stock(raw):
+    """④ 現場聯單存量：剩 40 張以內提醒再交付聯單給廠商。"""
+    try:
+        stock = manifest_stock(load_sheet_data("manifest_delivery"), raw)
+    except Exception as e:
+        st.caption(f"聯單存量檢查失敗：{e}")
+        return
+    if not stock:
+        return
+    st.markdown("#### 📮 ④ 現場聯單存量")
+    for line in stock_alert_lines(stock):
+        st.warning(line)
+    st.caption("　".join(f"{r['類型']}：用到 {r['用到'] if r['用到'] is not None else '－'}／交付到 {r['交付到']}，剩 {max(r['剩餘'], 0)} 張"
+                         for r in stock))

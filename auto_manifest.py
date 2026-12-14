@@ -37,6 +37,7 @@ LOG_DIR = BASE_DIR / "manifest_logs"
 PROFILE_DIR = BASE_DIR / ".manifest_browser"   # 瀏覽器登入狀態，不必每次重新登入
 KEYRING_SERVICE = "nlma-manifest"
 FINAL_HOUR = 20   # 當天 20:00 以後跑，才把「今天」視為所有土質都到齊（可清殘留紀錄）
+REPORT_HOUR = 16  # 16:00 以後那一次（排程 16:30 完整版）加報：未出土日期要不要存特例、現場聯單快用完
 
 DEFAULT_CONFIG = {
     "site_url": "https://ld.nlma.gov.tw/",
@@ -462,6 +463,15 @@ def reconcile_and_save(fetched, dry_run):
     raise RuntimeError("雲端資料一直在變動（連續 3 次），這次先不寫入，請稍後再執行。")
 
 
+def daily_report_lines():
+    """16:30 加報（daily_alerts.py）：台北港未出土日期（FDA 不算）要不要存特例、現場聯單剩 40 張以內要補發。"""
+    try:
+        from daily_alerts import report_lines_from_sheet
+        return report_lines_from_sheet(open_sheet(), read_logs)
+    except Exception as e:
+        return [f"⚠️ 未出土日期／聯單存量檢查失敗：{e}"]
+
+
 # ───────────────────────── 主程式 ─────────────────────────
 def main():
     ap = argparse.ArgumentParser(description="官方電子聯單 CSV 自動下載＋對帳")
@@ -470,6 +480,7 @@ def main():
     ap.add_argument("--show", action="store_true", help="顯示瀏覽器畫面（除錯用）")
     ap.add_argument("--download-only", action="store_true", help="只下載CSV，不對帳")
     ap.add_argument("--dry-run", action="store_true", help="下載＋對帳試算，但不寫入雲端")
+    ap.add_argument("--report", action="store_true", help="不管幾點都加報未出土日期與聯單存量")
     a = ap.parse_args()
 
     if a.setup:
@@ -491,6 +502,8 @@ def main():
                 log(f"{d:%m/%d}：共 {len(off)} 筆官方聯單" + ("" if ok else "（有土質下載失敗）"))
             return
         summary = reconcile_and_save(fetched, a.dry_run)
+        if a.report or datetime.now().hour >= REPORT_HOUR:
+            summary += daily_report_lines()
         for s in summary:
             log(s)
         notify(cfg, "🚚 電子聯單自動對帳\n" + "\n".join(summary))
