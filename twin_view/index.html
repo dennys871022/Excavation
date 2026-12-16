@@ -430,7 +430,7 @@ if(S&&S.gantry&&S.x_w!==undefined){try{
     bend:(S.p1_bend||[[S.x_w,S.y_e],[S.x_w,S.y_e]]).map(([x,y])=>[WX(x),WZ(y)])};
   const R=RT;
   // 地面車道（進場／出場、西側便道、最南側車道）
-  const lane=(x0,z0,x1,z1,w,c,grp,h=0.08)=>{const l=Math.hypot(x1-x0,z1-z0)+w*0.5,m=box(l,h,w,c,{r:1});m.castShadow=false;m.position.set((x0+x1)/2,h/2,(z0+z1)/2);m.rotation.y=Math.atan2(-(z1-z0),x1-x0);grp.add(m);return m;};
+  const lane=(x0,z0,x1,z1,w,c,grp,h=0.08)=>{const l=Math.hypot(x1-x0,z1-z0)+w*0.5,m=box(l,h,w,c,{r:1});m.castShadow=false;m.position.set((x0+x1)/2,h/2,(z0+z1)/2);m.rotation.y=Math.atan2(-(z1-z0),x1-x0);m.userData.lane=1;grp.add(m);return m;};
   const LC=0xd4d9e1;
   {// 大門進場車道往東只畫到開挖範圍外：原本畫到 x_w 會壓進 E1，E1 挖下去後變成浮在坑上的路
    const zx=Z.filter(z=>z.y0-3.5<=S.lane_in&&S.lane_in<=z.y1+3.5).map(z=>z.x0);const xe=Math.min(R.xW,zx.length?WX(Math.min(...zx))-3.4:R.xW);
@@ -513,6 +513,16 @@ function posOn(P,u){const mv=1-P.D;let t=0,s0=0,sd=null;
 function phaseAt(d){if(D.slabDay!==null&&d>=D.slabDay)return 2;if(D.westDay!==null&&D.westDay!==undefined&&d>=D.westDay)return 1;return 0;}
 const isP2=()=>phaseAt(DAY)===2;
 const PHASE_TXT=['第1挖：繞歷建鐵板 → 土堆旁裝土 → 右轉上地磅','第1挖：D2、E2 已出完，鐵板收掉、走到 F16 迴轉 → 土堆旁裝土','二挖起：走構台，構台上長臂怪手裝土'];
+// 動線改過的階段：預設的灰色車道／鐵板全部藏起來，改沿著改過的動線重鋪（經過開挖區的那段鋪成鐵板）
+const myLaneGrp=new THREE.Group();siteGrp.add(myLaneGrp);
+function inZone(x,z){const X=x+cx,Y=-z+cy;return Z.some(q=>X>=q.x0&&X<=q.x1&&Y>=q.y0&&Y<=q.y1);}
+function customLanes(P){myLaneGrp.clear();if(!P)return;const N=P.N,h=P.h,mL=MAT(0xd4d9e1,{r:1}),mP=MAT(0xb9c3cf,{r:1});
+  for(let i=h+1;i<N.length-h;i++){const a=N[i-1],b=N[i],L=Math.hypot(b.x-a.x,b.z-a.z);if(L<0.05)continue;
+    const pl=inZone((a.x+b.x)/2,(a.z+b.z)/2)||inZone(a.x,a.z)||inZone(b.x,b.z),th=pl?0.6:0.08,y=Math.max(0,(a.y+b.y)/2-0.6);
+    const m=new THREE.Mesh(new THREE.BoxGeometry(L,th,6.2),pl?mP:mL);m.receiveShadow=true;m.position.set((a.x+b.x)/2,y+th/2,(a.z+b.z)/2);
+    m.rotation.y=Math.atan2(-(b.z-a.z),b.x-a.x);myLaneGrp.add(m);}
+  for(let i=h;i<N.length-h;i++){const n=N[i],pl=inZone(n.x,n.z),th=pl?0.6:0.08,c=new THREE.Mesh(new THREE.CylinderGeometry(3.1,3.1,th,20),pl?mP:mL);
+    c.receiveShadow=true;c.position.set(n.x,Math.max(0,n.y-0.6)+th/2,n.z);myLaneGrp.add(c);}}
 const plantGrp=new THREE.Group(),digGrp=new THREE.Group();scene.add(plantGrp);scene.add(digGrp);
 const NSLOT=40,NSTATIC=14;let curPhase=-1,fdGrp=null,routeTP=null,routeFD=null,screen=null,falls=[],arcs=[];
 const soilM=MAT(0xc9a274),soilGeo=new THREE.BoxGeometry(0.7,0.55,0.7);
@@ -536,6 +546,7 @@ function buildPhase(){const p=phaseAt(DAY);if(p===curPhase)return;curPhase=p;
   if(!RT)return;
   const v=p===0?0:1,p2=p===2;
   routeTP=routeNodes(v,p2,false);routeFD=routeNodes(v,p2,true);
+  {const ov=!!(LAY.routes||{})[String(p)];[siteGrp,gantryGrp,p1Grp,p1aGrp].forEach(g=>g.children.forEach(c=>{if(c.userData.lane)c.visible=!ov;}));customLanes(ov?routeTP:null);}
   routeMesh(routeTP,0xff8f6b,flowGrp);fdGrp=new THREE.Group();flowGrp.add(fdGrp);routeMesh(routeFD,0x4b6bfb,fdGrp);
   for(let k=0;k<NSLOT;k++){const t=makeTruck(TRUCK_COLS[k%TRUCK_COLS.length]);t.scale.setScalar(0.85);t.userData.o=k/NSLOT;t.userData.col=TRUCK_COLS[k%TRUCK_COLS.length];t.visible=false;flowGrp.add(t);trucks.push(t);}
   // 裝土怪手＋旋轉篩斗
