@@ -9,7 +9,6 @@ from data_store import _is_voided, filter_active_dispatch_logs, load_sheet_data,
 from pdf_reports import generate_backend_map, generate_daily_report_pdf
 from stage_calc import compute_stage_overview, get_stage_index, sync_stage_daily_log
 from zone_picker import zone_map_picker
-from map_3d import VIEW_ANIM, VIEW_BLOCK, VIEW_PIT, VIEW_RENDER, render_dig_animation, render_progress_3d, render_progress_pit, view_toggle
 from config import LOOSE_SOIL_FACTOR
 from reflow import render_reflow
 from zones import allocate_trucks_by_capacity, filter_zones_for_stage, get_stage_remaining_capacity, zone_progress_style
@@ -229,36 +228,28 @@ def render(df_results, global_stage_choice):
                 else:
                     df_map_zones = df_results
 
-                _map_view = view_toggle("map_view_stats", with_anim=True)
-                if _map_view == VIEW_BLOCK:
-                    render_progress_3d(df_map_zones, vol_dict, _stats_stage_idx, global_stage_choice, end_date)
-                elif _map_view == VIEW_ANIM:
-                    render_dig_animation(cumul_logs, df_map_zones, _stats_stage_idx, global_stage_choice, end_date)
-                elif _map_view in (VIEW_PIT, VIEW_RENDER):
-                    render_progress_pit(df_map_zones, vol_dict, _stats_stage_idx, global_stage_choice, end_date, realistic=(_map_view == VIEW_RENDER))
-                else:
-                    _ann_x, _ann_y, _ann_t = [], [], []
-                    for idx, row in df_map_zones.iterrows():
-                        grid_id = row['分區代號']
-                        current_vol = vol_dict.get(grid_id, 0)
-                        thresholds = stage_dict.get(grid_id, [])
+                _ann_x, _ann_y, _ann_t = [], [], []
+                for idx, row in df_map_zones.iterrows():
+                    grid_id = row['分區代號']
+                    current_vol = vol_dict.get(grid_id, 0)
+                    thresholds = stage_dict.get(grid_id, [])
 
-                        stage_text, fill_color = zone_progress_style(row, current_vol, thresholds, _stats_stage_idx, global_stage_choice)
+                    stage_text, fill_color = zone_progress_style(row, current_vol, thresholds, _stats_stage_idx, global_stage_choice)
 
-                        fig_map.add_trace(go.Scatter(
-                            x=[row['x_min'], row['x_max'], row['x_max'], row['x_min'], row['x_min']],
-                            y=[row['y_min'], row['y_min'], row['y_max'], row['y_max'], row['y_min']],
-                            mode='lines', line=dict(color='gray', width=1),
-                            fill='toself', fillcolor=fill_color, showlegend=False, hoverinfo='text',
-                            text=f"{grid_id}<br>{stage_text}<br>已挖(實方): {current_vol:,.0f} m³"
-                        ))
-                        _ann_x.append(row['x_center']); _ann_y.append(row['y_center']); _ann_t.append(grid_id)
-                    # 分區代號文字合併成一條 trace（逐區 add_annotation 很慢）
-                    fig_map.add_trace(go.Scatter(x=_ann_x, y=_ann_y, mode="text", text=_ann_t, textfont=dict(color="black", size=10),
-                                                 hoverinfo="skip", showlegend=False))
+                    fig_map.add_trace(go.Scatter(
+                        x=[row['x_min'], row['x_max'], row['x_max'], row['x_min'], row['x_min']],
+                        y=[row['y_min'], row['y_min'], row['y_max'], row['y_max'], row['y_min']],
+                        mode='lines', line=dict(color='gray', width=1),
+                        fill='toself', fillcolor=fill_color, showlegend=False, hoverinfo='text',
+                        text=f"{grid_id}<br>{stage_text}<br>已挖(實方): {current_vol:,.0f} m³"
+                    ))
+                    _ann_x.append(row['x_center']); _ann_y.append(row['y_center']); _ann_t.append(grid_id)
+                # 分區代號文字合併成一條 trace（逐區 add_annotation 很慢）
+                fig_map.add_trace(go.Scatter(x=_ann_x, y=_ann_y, mode="text", text=_ann_t, textfont=dict(color="black", size=10),
+                                             hoverinfo="skip", showlegend=False))
 
-                    fig_map.update_layout(title=f"各區階數開挖狀態 (截至 {end_date})　【{global_stage_choice}】", dragmode='pan', xaxis_title="", yaxis_title="", yaxis=dict(scaleanchor="x", scaleratio=1), height=500, margin=dict(l=0, r=0, t=30, b=0))
-                    st.plotly_chart(fig_map, use_container_width=True, config={'displayModeBar': False})
+                fig_map.update_layout(title=f"各區階數開挖狀態 (截至 {end_date})　【{global_stage_choice}】", dragmode='pan', xaxis_title="", yaxis_title="", yaxis=dict(scaleanchor="x", scaleratio=1), height=500, margin=dict(l=0, r=0, t=30, b=0))
+                st.plotly_chart(fig_map, use_container_width=True, config={'displayModeBar': False})
 
         st.divider()
 
