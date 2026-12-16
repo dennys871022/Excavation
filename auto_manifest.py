@@ -37,7 +37,7 @@ LOG_DIR = BASE_DIR / "manifest_logs"
 PROFILE_DIR = BASE_DIR / ".manifest_browser"   # 瀏覽器登入狀態，不必每次重新登入
 KEYRING_SERVICE = "nlma-manifest"
 FINAL_HOUR = 20   # 當天 20:00 以後跑，才把「今天」視為所有土質都到齊（可清殘留紀錄）
-REPORT_HOUR = 16  # 16:00 以後那一次（排程 16:30 完整版）加報：未出土日期要不要存特例、現場聯單快用完
+REPORT_HOUR = 16  # 16:00 以後那一次（排程 17:00 收工完整版）加報：未出土日期要不要存特例、現場聯單快用完
 
 DEFAULT_CONFIG = {
     "site_url": "https://ld.nlma.gov.tw/",
@@ -464,7 +464,7 @@ def reconcile_and_save(fetched, dry_run):
 
 
 def daily_report_lines():
-    """16:30 加報（daily_alerts.py）：台北港未出土日期（FDA 不算）要不要存特例、現場聯單剩 40 張以內要補發。"""
+    """17:00 收工加報（daily_alerts.py）：台北港未出土日期（FDA 不算）要不要存特例、現場聯單剩 40 張以內要補發。"""
     try:
         from daily_alerts import report_lines_from_sheet
         return report_lines_from_sheet(open_sheet(), read_logs)

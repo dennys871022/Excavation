@@ -1,5 +1,5 @@
 """
-每天 16:30 自動回報用的兩項檢查（純 pandas，不依賴 Streamlit；網頁和電腦上的 auto_manifest.py 共用）：
+每天 17:00 收工自動回報用的兩項檢查（純 pandas，不依賴 Streamlit；網頁和電腦上的 auto_manifest.py 共用）：
 
 1. 未出土日期：台北港沒有任何有效車次的日子（FDA 土方交換不算出土），
    而且還沒存成特例、也還沒按過「不存特例」的，列出來問要不要存特例。
@@ -150,7 +150,7 @@ def stock_alert_lines(stock):
     return lines
 
 
-# ───────────────────────── 電腦上 16:30 的 Discord 訊息 ─────────────────────────
+# ───────────────────────── 電腦上 17:00 收工的 Discord 訊息 ─────────────────────────
 def report_lines_from_sheet(sh, read_logs, today=None, max_lookback=60):
     """
     給 auto_manifest.py 用：sh 是 gspread 試算表，read_logs(sh) 讀 dispatch_logs。
