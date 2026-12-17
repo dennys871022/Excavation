@@ -420,7 +420,7 @@ const TRUCK_COLS=[0xff8f6b,0x7aa7ff,0x5fd3a4,0xb08cff,0xffc53d];
 // 二挖起：進場上北側構台（經保留通行段）→ 構台上長臂怪手裝土 → 南北向構台②往南 → 南側構台往西 → 下坡 → 地磅 → 洗車台 → 出場
 const frontGrp=new THREE.Group();scene.add(frontGrp);frontGrp.visible=false;
 let RT=null;const p1Grp=new THREE.Group(),p1aGrp=new THREE.Group(),moundGrp=new THREE.Group();scene.add(p1Grp);scene.add(p1aGrp);scene.add(moundGrp);
-let longArm=null,moundDig=null;
+let longArm=null,moundDig=null,moundMesh=null;
 if(S&&S.gantry&&S.x_w!==undefined){try{
   const G=S.gantry;
   RT={roadX:WX(S.road_x),gZ:WZ(S.gate[1]),zIn:WZ(S.lane_in),zOut:WZ(S.lane_out),xW:WX(S.x_w),zW:WZ(S.y_w),zE:WZ(S.y_e),
@@ -457,7 +457,7 @@ if(S&&S.gantry&&S.x_w!==undefined){try{
     signAt(['前段構台','10/14 完成'],xv,(v[2]+n[2])/2,R.DT+6,frontGrp,{bar:'#8a94a6'});}
   // 第一階段土堆（D'9、D'14、E'9、E'14 圍起）＋站在土堆上的怪手
   const [mx0,mx1,my0,my1]=S.mound,mh=S.mound_h||5;const mg=new THREE.CylinderGeometry(0.62,1,1,4,1);mg.rotateY(Math.PI/4);
-  const mound=new THREE.Mesh(mg,MAT(0xdcb98d,{r:1}));mound.castShadow=true;mound.receiveShadow=true;mound.scale.set((mx1-mx0)/1.4142,mh,(my1-my0)/1.4142);mound.position.set(WX((mx0+mx1)/2),mh/2,WZ((my0+my1)/2));moundGrp.add(mound);
+  const mound=moundMesh=new THREE.Mesh(mg,MAT(0xdcb98d,{r:1}));mound.castShadow=true;mound.receiveShadow=true;mound.scale.set((mx1-mx0)/1.4142,mh,(my1-my0)/1.4142);mound.position.set(WX((mx0+mx1)/2),mh/2,WZ((my0+my1)/2));moundGrp.add(mound);
   signAt(['第一階段土堆','土車在這裡裝土'],(mx0+mx1)/2,(my0+my1)/2,mh+6,moundGrp,{bar:'#dcb98d'});
 }catch(e){console.warn('route',e);RT=null;}}
 // fda=true：FDA（隔壁工地）的車從南邊來，沿馬路往北、右轉進場；出場左轉往南回去
@@ -540,11 +540,22 @@ function makeScreener(){// 旋轉篩斗怪手：把盤上來的土篩過再倒�
   const drum=new THREE.Group();const core=new THREE.Mesh(new THREE.CylinderGeometry(0.85,0.85,1.9,20,1,true),new THREE.MeshStandardMaterial({color:0x3a4252,roughness:0.6,side:THREE.DoubleSide}));
   core.rotation.z=Math.PI/2;drum.add(core);const mesh=new THREE.Mesh(new THREE.CylinderGeometry(0.88,0.88,1.92,20,8,true),new THREE.MeshBasicMaterial({color:0xb8c0ca,wireframe:true}));mesh.rotation.z=Math.PI/2;drum.add(mesh);
   bk.add(drum);arm.add(bk);g.userData.drum=drum;return g;}
-// 土堆底下的分區（D'9～D'14、E'9～E'14）只要開始出土，土堆就已經移走了：不再畫土堆，才看得到底下的開挖進度
-let moundZ=null,MG=false;
-function moundGone(d){if(!S||!S.mound)return true;if(!moundZ){const [a,b,c,e]=S.mound,m=0.5;moundZ=[];Z.forEach((z,k)=>{if(z.x1>a+m&&z.x0<b-m&&z.y1>c+m&&z.y0<e-m)moundZ.push(k);});}
-  return moundZ.some(k=>cum[d*NZ+k]>0);}
-function buildPhase(){const p=phaseAt(DAY),mg=moundGone(DAY);if(p===curPhase&&mg===MG)return;curPhase=p;MG=mg;
+// 土堆跟著出土縮小：土堆底下的分區（D'9～D'14、E'9～E'14）依第1挖出土比例，一欄一欄把土堆寬度扣掉；
+// 從哪一側開始挖，土堆就從那一側往回縮（目前從 D'14／E'14 往西挖）。全部挖完土堆才消失。
+let moundZ=null,moundCols=null,MG=false;
+function moundInit(){const [a,b,c,e]=S.mound,m=0.5;moundZ=[];Z.forEach((z,k)=>{if(z.x1>a+m&&z.x0<b-m&&z.y1>c+m&&z.y0<e-m)moundZ.push(k);});
+  const cols={};moundZ.forEach(k=>{const z=Z[k],x0=Math.max(z.x0,a),x1=Math.min(z.x1,b),key=Math.round(x0*2);(cols[key]=cols[key]||{x0,x1,ks:[]}).ks.push(k);});
+  moundCols=Object.values(cols).sort((p,q)=>p.x0-q.x0);}
+function moundLeft(d){// 回傳土堆剩下的 [x0, x1]（圖資座標），挖完回傳 null
+  if(!S||!S.mound)return null;if(!moundZ)moundInit();const [a,b]=S.mound;if(!moundCols.length)return [a,b];
+  let W=0,Wt=0,dug=0,dx=0;moundCols.forEach(c=>{const w=c.x1-c.x0;let f=0;
+    c.ks.forEach(k=>{const t=Z[k].th[0]||tot[k];f+=t>0?Math.max(0,1-cum[d*NZ+k]/t):(cum[d*NZ+k]>0?0:1);});f/=c.ks.length;
+    W+=w*f;Wt+=w;dug+=w*(1-f);dx+=w*(1-f)*(c.x0+c.x1)/2;});
+  W=W/Wt*(b-a);if(W<0.5)return null;if(dug<=0)return [a,b];
+  return dx/dug>(a+b)/2?[a,a+W]:[b-W,b];}
+function updateMound(d){if(!moundMesh)return null;const r=moundLeft(d);if(!r)return null;const [a,b]=r;
+  moundMesh.scale.x=(b-a)/1.4142;moundMesh.position.x=WX((a+b)/2);return r;}
+function buildPhase(){const p=phaseAt(DAY),mg=!updateMound(DAY);if(p===curPhase&&mg===MG)return;curPhase=p;MG=mg;
   flowGrp.clear();plantGrp.clear();flows=[];trucks=[];falls=[];screen=null;
   const sv=$('lySite').checked;p1aGrp.visible=p===0&&sv;p1Grp.visible=p<2&&sv;moundGrp.visible=p<2&&!MG;
   if(!RT)return;
