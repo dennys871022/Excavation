@@ -540,9 +540,13 @@ function makeScreener(){// 旋轉篩斗怪手：把盤上來的土篩過再倒�
   const drum=new THREE.Group();const core=new THREE.Mesh(new THREE.CylinderGeometry(0.85,0.85,1.9,20,1,true),new THREE.MeshStandardMaterial({color:0x3a4252,roughness:0.6,side:THREE.DoubleSide}));
   core.rotation.z=Math.PI/2;drum.add(core);const mesh=new THREE.Mesh(new THREE.CylinderGeometry(0.88,0.88,1.92,20,8,true),new THREE.MeshBasicMaterial({color:0xb8c0ca,wireframe:true}));mesh.rotation.z=Math.PI/2;drum.add(mesh);
   bk.add(drum);arm.add(bk);g.userData.drum=drum;return g;}
-function buildPhase(){const p=phaseAt(DAY);if(p===curPhase)return;curPhase=p;
+// 土堆底下的分區（D'9～D'14、E'9～E'14）只要開始出土，土堆就已經移走了：不再畫土堆，才看得到底下的開挖進度
+let moundZ=null,MG=false;
+function moundGone(d){if(!S||!S.mound)return true;if(!moundZ){const [a,b,c,e]=S.mound,m=0.5;moundZ=[];Z.forEach((z,k)=>{if(z.x1>a+m&&z.x0<b-m&&z.y1>c+m&&z.y0<e-m)moundZ.push(k);});}
+  return moundZ.some(k=>cum[d*NZ+k]>0);}
+function buildPhase(){const p=phaseAt(DAY),mg=moundGone(DAY);if(p===curPhase&&mg===MG)return;curPhase=p;MG=mg;
   flowGrp.clear();plantGrp.clear();flows=[];trucks=[];falls=[];screen=null;
-  const sv=$('lySite').checked;p1aGrp.visible=p===0&&sv;p1Grp.visible=p<2&&sv;moundGrp.visible=p<2;
+  const sv=$('lySite').checked;p1aGrp.visible=p===0&&sv;p1Grp.visible=p<2&&sv;moundGrp.visible=p<2&&!MG;
   if(!RT)return;
   const v=p===0?0:1,p2=p===2;
   routeTP=routeNodes(v,p2,false);routeFD=routeNodes(v,p2,true);
@@ -565,6 +569,7 @@ function buildPhase(){const p=phaseAt(DAY);if(p===curPhase)return;curPhase=p;
     else{screen.position.set(WX(mx0)-4.5,0,WZ((my0+my1)/2+2));screen.rotation.y=0;screen.userData.dir=1;
       for(let i=0;i<10&&routeDist(screen.position.x,screen.position.z)<5;i++)screen.position.z-=1;
       signAt(['旋轉篩斗','篩完倒到土堆'],mx0-6,(my0+my1)/2+6,9,plantGrp,{bar:'#ffc53d'});}
+    if(MG){if(ld.position.y>0.5)ld.position.y=0;if(screen.position.y>0.5)screen.position.y=0;}   // 土堆沒了，原本站在土堆上的機具放回地面
     applyPlant(ld,'load');applyPlant(screen,'screen');
     for(let i=0;i<10;i++){const m=new THREE.Mesh(soilGeo,soilM);m.userData.o=i/10;plantGrp.add(m);falls.push(m);}}}
 // 固定機具（裝土怪手、長臂怪手、旋轉篩斗）的存檔位置：依階段分開記 [x, y, 高度, 轉角]
