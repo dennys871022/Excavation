@@ -540,7 +540,7 @@ function makeScreener(){// 旋轉篩斗怪手：把盤上來的土篩過再倒�
   const drum=new THREE.Group();const core=new THREE.Mesh(new THREE.CylinderGeometry(0.85,0.85,1.9,20,1,true),new THREE.MeshStandardMaterial({color:0x3a4252,roughness:0.6,side:THREE.DoubleSide}));
   core.rotation.z=Math.PI/2;drum.add(core);const mesh=new THREE.Mesh(new THREE.CylinderGeometry(0.88,0.88,1.92,20,8,true),new THREE.MeshBasicMaterial({color:0xb8c0ca,wireframe:true}));mesh.rotation.z=Math.PI/2;drum.add(mesh);
   bk.add(drum);arm.add(bk);g.userData.drum=drum;return g;}
-// 土堆跟著出土縮小：土堆底下的分區（D'9～D'14、E'9～E'14）依第1挖出土比例，一欄一欄把土堆寬度扣掉；
+// 土堆跟著出土縮小：土堆底下的分區一欄一欄算（D'14＋E'14、D'13＋E'13…），哪一欄開始出土，那一欄上的土堆就拿掉；
 // 從哪一側開始挖，土堆就從那一側往回縮（目前從 D'14／E'14 往西挖）。全部挖完土堆才消失。
 let moundZ=null,moundCols=null,MG=false;
 function moundInit(){const [a,b,c,e]=S.mound,m=0.5;moundZ=[];Z.forEach((z,k)=>{if(z.x1>a+m&&z.x0<b-m&&z.y1>c+m&&z.y0<e-m)moundZ.push(k);});
@@ -549,7 +549,7 @@ function moundInit(){const [a,b,c,e]=S.mound,m=0.5;moundZ=[];Z.forEach((z,k)=>{i
 function moundLeft(d){// 回傳土堆剩下的 [x0, x1]（圖資座標），挖完回傳 null
   if(!S||!S.mound)return null;if(!moundZ)moundInit();const [a,b]=S.mound;if(!moundCols.length)return [a,b];
   let W=0,Wt=0,dug=0,dx=0;moundCols.forEach(c=>{const w=c.x1-c.x0;let f=0;
-    c.ks.forEach(k=>{const t=Z[k].th[0]||tot[k];f+=t>0?Math.max(0,1-cum[d*NZ+k]/t):(cum[d*NZ+k]>0?0:1);});f/=c.ks.length;
+    f=c.ks.some(k=>cum[d*NZ+k]>0)?0:1;   // 這一欄只要有分區開始出土，上面那段土堆就已經移走了
     W+=w*f;Wt+=w;dug+=w*(1-f);dx+=w*(1-f)*(c.x0+c.x1)/2;});
   W=W/Wt*(b-a);if(W<0.5)return null;if(dug<=0)return [a,b];
   return dx/dug>(a+b)/2?[a,a+W]:[b-W,b];}
