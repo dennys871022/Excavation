@@ -69,6 +69,37 @@ def get_stage_remaining_capacity(zone_code, df_results, stage_idx, excavated_vol
     return max(0.0, band_end - current_vol)
 
 
+def zone_stage_state(zone_code, df_results, stage_idx, excavated_vol_dict, eps=0.5):
+    """
+    分區在「目前階段」的進度狀態（給手機、電腦選分區地圖上色用）：
+      "done"  已完成＝挖到這一挖的累計門檻（挖滿）
+      "doing" 未完成＝已經出過土、還沒挖滿（這一挖已開始，或上一挖還沒挖完）
+      "todo"  未開始＝這一挖還沒開始（上一挖剛好挖完，或整區都還沒動）
+      None    本階段沒有開挖目標
+    回傳 (狀態, 累計已挖實方, 累計到這一挖的目標實方)。
+    """
+    if stage_idx is None or df_results is None or df_results.empty:
+        return None, 0.0, 0.0
+    match = df_results[df_results['分區代號'] == zone_code]
+    if match.empty:
+        return None, 0.0, 0.0
+    row = match.iloc[0]
+    if not zone_active_in_stage(row, stage_idx):
+        return None, 0.0, 0.0
+    thresholds = row.get('各階累計方量', [])
+    local_idx = local_stage_index(row, stage_idx)
+    if not thresholds or local_idx < 0 or local_idx >= len(thresholds):
+        return None, 0.0, 0.0
+    band_end = float(thresholds[local_idx])
+    band_start = float(thresholds[local_idx - 1]) if local_idx > 0 else 0.0
+    current = float(excavated_vol_dict.get(zone_code, 0) or 0)
+    if band_end - current <= 0:
+        return "done", current, band_end
+    if current - band_start > eps or (current > eps and band_start - current > eps):
+        return "doing", current, band_end
+    return "todo", current, band_end
+
+
 def allocate_trucks_by_capacity(truck_volumes, selected_zones, df_results, stage_idx, excavated_vol_dict):
     """
     依「各分區在目前階段的剩餘容量」分配車次，而不是單純平均輪流。

@@ -150,6 +150,119 @@ def stock_alert_lines(stock):
     return lines
 
 
+# ───────────────────────── 電腦上（gspread）讀寫未出土日期 ─────────────────────────
+def zero_days_from_sheet(sh, logs, today=None, max_lookback=60):
+    """
+    給電腦上的 auto_manifest.py / zone_dialog.py 用：sh 是 gspread 試算表，logs 是 dispatch_logs DataFrame。
+    回傳 (目前作業階段, 待處理的未出土日期 list, 已按過不存特例的日期 set)。
+    """
+    from gspread_dataframe import get_as_dataframe
+    from config import GLOBAL_PREFS_KEY, STAGE_OPTIONS
+
+    today = today or date.today()
+    ss = get_as_dataframe(sh.worksheet("stage_settings"), evaluate_formulas=True).dropna(how="all")
+    prefs = ss[ss["階段名稱"] == GLOBAL_PREFS_KEY]
+    prefs = prefs.iloc[0] if len(prefs) else pd.Series(dtype=object)
+    stage = prefs.get("全域_目前作業階段")
+    stage = stage if stage in STAGE_OPTIONS else STAGE_OPTIONS[0]
+    start = None
+    row = ss[ss["階段名稱"] == stage]
+    if len(row) and "預計開始時間" in row.columns:
+        start = pd.to_datetime(row.iloc[0]["預計開始時間"], errors="coerce")
+        start = None if pd.isna(start) else start.date()
+    start = max(start, today - timedelta(days=max_lookback)) if start else today - timedelta(days=14)
+    try:
+        notes = get_as_dataframe(sh.worksheet("stage_daily_notes"), evaluate_formulas=True).dropna(how="all")
+    except Exception:
+        notes = pd.DataFrame()
+    dismissed = parse_dismissed(prefs.get(DISMISS_FIELD))
+    return stage, pending_zero_days(logs, notes, stage, start, today, dismissed), dismissed
+
+
+def _col_letter(n):
+    s = ""
+    while n:
+        n, r = divmod(n - 1, 26)
+        s = chr(65 + r) + s
+    return s
+
+
+def _ensure_cols(ws, header, names):
+    """表頭沒有的欄位補在最後面，回傳 {欄位名稱: 第幾欄(1起算)}"""
+    header = list(header)
+    for n in names:
+        if n not in header:
+            header.append(n)
+            if len(header) > ws.col_count:
+                ws.add_cols(len(header) - ws.col_count)
+            ws.update_cell(1, len(header), n)
+    return {n: header.index(n) + 1 for n in names}
+
+
+def _same_day(v, d):
+    t = pd.to_datetime(str(v).strip(), errors="coerce") if str(v).strip() else pd.NaT
+    return not pd.isna(t) and t.date() == d
+
+
+def save_zero_days_to_sheet(sh, stage, saved, skipped, dismissed=()):
+    """
+    電腦上存「未出土日期」的選擇，只改用到的格子，不整張覆寫：
+      saved   {日期: 備註} → stage_daily_notes 該階段該日 計入工期=TRUE、備註=…（沒有那一列就新增一列）
+      skipped 日期 set     → 加進 stage_settings 全域設定列的「全域_未出土不存特例」，之後不再問
+    """
+    from config import GLOBAL_PREFS_KEY
+
+    if saved:
+        ws = sh.worksheet("stage_daily_notes")
+        rows = ws.get_all_values()
+        header = rows[0] if rows else []
+        if not header:
+            header = ['階段名稱', '日期', '內控預計車次', '實際車次', '差異', '當日運棄量', '累計運棄量', '剩餘土方量', '備註', '計入工期']
+            ws.update(values=[header], range_name="A1")
+            rows = [header]
+        col = _ensure_cols(ws, header, ["階段名稱", "日期", "備註", "計入工期"])
+        width = max(col.values())
+        updates, appends = [], []
+        for d, note in sorted(saved.items()):
+            hit = None
+            for i, r in enumerate(rows[1:], start=2):
+                r = r + [""] * (width - len(r))
+                if r[col["階段名稱"] - 1] == str(stage) and _same_day(r[col["日期"] - 1], d):
+                    hit = i
+                    break
+            if hit:
+                updates.append({"range": f"{_col_letter(col['備註'])}{hit}", "values": [[note]]})
+                updates.append({"range": f"{_col_letter(col['計入工期'])}{hit}", "values": [["TRUE"]]})
+            else:
+                new = [""] * width
+                new[col["階段名稱"] - 1] = str(stage)
+                new[col["日期"] - 1] = f"{d:%Y-%m-%d}"
+                new[col["備註"] - 1] = note
+                new[col["計入工期"] - 1] = "TRUE"
+                appends.append(new)
+        if updates:
+            ws.batch_update(updates, value_input_option="USER_ENTERED")
+        if appends:
+            ws.append_rows(appends, value_input_option="USER_ENTERED")
+
+    if skipped:
+        ws = sh.worksheet("stage_settings")
+        rows = ws.get_all_values()
+        header = rows[0] if rows else ["階段名稱"]
+        col = _ensure_cols(ws, header, ["階段名稱", DISMISS_FIELD])
+        val = dump_dismissed(set(dismissed) | set(skipped))
+        hit = next((i for i, r in enumerate(rows[1:], start=2)
+                    if len(r) >= col["階段名稱"] and r[col["階段名稱"] - 1] == GLOBAL_PREFS_KEY), None)
+        if hit:
+            ws.update_cell(hit, col[DISMISS_FIELD], val)
+        else:
+            new = [""] * max(col.values())
+            new[col["階段名稱"] - 1] = GLOBAL_PREFS_KEY
+            new[col[DISMISS_FIELD] - 1] = val
+            ws.append_rows([new], value_input_option="RAW")
+    return True
+
+
 # ───────────────────────── 電腦上 17:00 收工的 Discord 訊息 ─────────────────────────
 def report_lines_from_sheet(sh, read_logs, today=None, max_lookback=60):
     """
@@ -157,7 +270,6 @@ def report_lines_from_sheet(sh, read_logs, today=None, max_lookback=60):
     回傳要接在 Discord 訊息後面的文字行（沒事就回傳空 list）。任何一項失敗只寫一行錯誤，不影響其他流程。
     """
     from gspread_dataframe import get_as_dataframe
-    from config import GLOBAL_PREFS_KEY, STAGE_OPTIONS
 
     today = today or date.today()
     lines = []
@@ -171,26 +283,11 @@ def report_lines_from_sheet(sh, read_logs, today=None, max_lookback=60):
         return [f"⚠️ 讀取 dispatch_logs 失敗，未檢查未出土日與聯單存量：{e}"]
 
     try:
-        ss = _ws("stage_settings")
-        prefs = ss[ss["階段名稱"] == GLOBAL_PREFS_KEY]
-        prefs = prefs.iloc[0] if len(prefs) else pd.Series(dtype=object)
-        stage = prefs.get("全域_目前作業階段")
-        stage = stage if stage in STAGE_OPTIONS else STAGE_OPTIONS[0]
-        start = None
-        row = ss[ss["階段名稱"] == stage]
-        if len(row) and "預計開始時間" in row.columns:
-            start = pd.to_datetime(row.iloc[0]["預計開始時間"], errors="coerce")
-            start = None if pd.isna(start) else start.date()
-        start = max(start, today - timedelta(days=max_lookback)) if start else today - timedelta(days=14)
-        try:
-            notes = _ws("stage_daily_notes")
-        except Exception:
-            notes = pd.DataFrame()
-        days = pending_zero_days(logs, notes, stage, start, today, parse_dismissed(prefs.get(DISMISS_FIELD)))
+        stage, days, _ = zero_days_from_sheet(sh, logs, today, max_lookback)
         if days:
             lines.append(f"📅 台北港未出土（FDA不算）尚未處理 {len(days)} 天：" + "、".join(fmt_day(d) for d in days[-10:])
                          + ("…" if len(days) > 10 else ""))
-            lines.append("　→ 要不要存特例（備註：台北港暫停收土／自行填寫）？請在今日分區連結的「③ 未出土日期」處理")
+            lines.append("　→ 要不要存特例（備註：台北港暫停收土／自行填寫）？請在電腦選分區視窗或今日分區連結的「③ 未出土日期」處理")
     except Exception as e:
         lines.append(f"⚠️ 未出土日期檢查失敗：{e}")
 

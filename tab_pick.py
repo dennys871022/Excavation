@@ -23,7 +23,7 @@ from daily_alerts import DISMISS_FIELD, NOTE_OPTIONS, dump_dismissed, fmt_day, m
 from data_store import (_clean_serial, _is_voided, _save_daily_notes_sorted, _upsert_daily_notes_field,
                         filter_active_dispatch_logs, load_global_prefs, load_sheet_data, save_global_pref)
 from stage_calc import get_stage_index
-from zones import get_stage_remaining_capacity
+from zones import zone_stage_state
 
 # 手機點選分區的地圖元件（zone_tap/index.html）：點選在手機上直接處理，只有按送出才回傳
 _TAP_DIR = Path(__file__).parent / "zone_tap"
@@ -57,7 +57,8 @@ def render(df_results, global_stage_choice):
 
     st.markdown(f"### 📍 {day:%m/%d} 今日出土分區")
     st.caption(f"目前作業階段：{global_stage_choice}　｜　點一下分區＝選取，再點一下＝取消，選好按最下面「送出」。"
-               "　地圖分成東區、西區，用上方按鈕切換，兩區選的會一起送出。")
+               "　地圖分成東區、西區，用上方按鈕切換，兩區選的會一起送出。"
+               "　顏色：🟩 已完成　🟨 未完成（出過土、還沒挖滿，數字是累計到這一挖的完成%）　🟦 未開始　⬜ 本階段無目標。")
 
     raw = load_sheet_data("dispatch_logs")
     logs = filter_active_dispatch_logs(raw)
@@ -108,13 +109,16 @@ def render(df_results, global_stage_choice):
         x_split = float(x_split.iloc[0]) if len(x_split) else float(df_results["x_center"].median())
         for _, z in df_results.iterrows():
             c = z["分區代號"]
+            pct = None
             if stage_idx is None:
-                stat = "open"
+                stat = "todo"
             else:
-                cap = get_stage_remaining_capacity(c, df_results, stage_idx, excavated)
-                stat = "idle" if cap is None else ("full" if cap <= 0 else "open")
+                state, got, target = zone_stage_state(c, df_results, stage_idx, excavated)
+                stat = state or "idle"
+                if state == "doing" and target > 0:
+                    pct = int(got / target * 100)
             zone_data.append({"code": c, "x0": float(z["x_min"]), "x1": float(z["x_max"]),
-                              "y0": float(z["y_min"]), "y1": float(z["y_max"]), "st": stat,
+                              "y0": float(z["y_min"]), "y1": float(z["y_max"]), "st": stat, "pct": pct,
                               "part": "W" if z["x_center"] < x_split else "E"})
             order.append(c)
     done = st.session_state.get("pick_done_nonce")

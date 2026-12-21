@@ -7,23 +7,27 @@
 import plotly.graph_objects as go
 import streamlit as st
 
-from zones import get_stage_remaining_capacity
+from zones import zone_stage_state
 
-COLOR_OPEN = "#2b7de9"      # 本階段還有可挖量
-COLOR_FULL = "#2e9e5b"      # 本階段已達標（剩餘 0）
+COLOR_TODO = "#2b7de9"      # 本階段未開始
+COLOR_DOING = "#f0a500"     # 本階段未完成（已開挖、還沒挖滿）
+COLOR_DONE = "#2e9e5b"      # 本階段已完成（挖滿）
 COLOR_IDLE = "#b0b7c3"      # 本階段無開挖目標
 COLOR_PICK = "#ff8c00"      # 已選取
+COLOR_OPEN, COLOR_FULL = COLOR_TODO, COLOR_DONE   # 舊名稱，留著相容
 
 
 def _status(code, df_results, stage_idx, excavated_dict):
-    cap = get_stage_remaining_capacity(code, df_results, stage_idx, excavated_dict) if stage_idx is not None else None
     if stage_idx is None:
-        return COLOR_OPEN, "不限階段"
-    if cap is None:
+        return COLOR_TODO, "不限階段"
+    state, got, target = zone_stage_state(code, df_results, stage_idx, excavated_dict)
+    if state is None:
         return COLOR_IDLE, "本階段無開挖目標"
-    if cap <= 0:
-        return COLOR_FULL, "本階段已達標"
-    return COLOR_OPEN, f"本階段剩餘 {cap:,.0f} m³"
+    if state == "done":
+        return COLOR_DONE, "本階段已完成"
+    if state == "doing":
+        return COLOR_DOING, f"本階段未完成：累計已挖 {got:,.0f}／{target:,.0f} m³（剩 {target - got:,.0f}）"
+    return COLOR_TODO, f"本階段未開始：剩 {target - got:,.0f} m³"
 
 
 def zone_map_picker(df_results, target_key, stage_idx=None, excavated_dict=None, chart_key=None, height=420, marker_size=24):
@@ -95,7 +99,7 @@ def zone_map_picker(df_results, target_key, stage_idx=None, excavated_dict=None,
     c1, c2 = st.columns([3, 1])
     with c1:
         st.caption("🖱️ 直接點分區選取，再點一次取消（可一區一區累加）。"
-                   "　🟦 本階段還有可挖量　🟩 本階段已達標　⬜ 本階段無開挖目標　🟧 已選取")
+                   "　🟩 已完成　🟨 未完成　🟦 未開始　⬜ 本階段無開挖目標　🟧 已選取")
     with c2:
         if st.button("清除地圖選取", key=f"{chart_key}_clear", use_container_width=True):
             st.session_state[target_key] = [c for c in st.session_state.get(target_key, []) if c not in codes]
